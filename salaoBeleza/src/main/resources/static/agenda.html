@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agenda Mensal — Salão Beleza</title>
+  <link rel="stylesheet" href="agenda.css" />
+</head>
+<body class="agenda-page">
+  <header class="agenda-header">
+    <div>
+      <h1>Agenda do Salão</h1>
+      <p id="boasVindas"></p>
+    </div>
+    <div class="header-acoes">
+      <a href="index.html" class="btn-secundario">Página de Agendamento</a>
+      <button type="button" id="btnSair" class="btn-sair">Sair</button>
+    </div>
+  </header>
+
+  <main class="agenda-grid">
+    <section class="painel-calendario">
+      <div class="calendario-topo">
+        <button type="button" id="btnMesAnterior" aria-label="Mês anterior">&larr; Anterior</button>
+        <h2 id="tituloMes"></h2>
+        <button type="button" id="btnProximoMes" aria-label="Próximo mês">Próximo &rarr;</button>
+      </div>
+
+      <div class="dias-semana">
+        <span>Dom</span>
+        <span>Seg</span>
+        <span>Ter</span>
+        <span>Qua</span>
+        <span>Qui</span>
+        <span>Sex</span>
+        <span>Sáb</span>
+      </div>
+
+      <div id="gradeCalendario" class="grade-calendario"></div>
+
+      <div class="rodape-calendario">
+        <span id="infoFiltro">Mostrando todos os agendamentos do mês</span>
+        <button type="button" id="btnLimparDia" style="display: none;">Ver mês inteiro</button>
+      </div>
+    </section>
+
+    <aside class="painel-detalhes">
+      <section class="card-bloco">
+        <h2 id="tituloListaAgendamentos">Agendamentos do mês</h2>
+        <div id="listaAgendamentos" class="lista-agendamentos">Carregando...</div>
+      </section>
+
+      <section id="secaoAdmin" class="card-bloco" style="display: none;">
+        <h2>Cadastrar Funcionária</h2>
+        <form id="formFuncionaria">
+          <div class="campo">
+            <label for="funcNome">Nome</label>
+            <input type="text" id="funcNome" required />
+          </div>
+          <div class="campo">
+            <label for="funcEmail">E-mail</label>
+            <input type="email" id="funcEmail" required />
+          </div>
+          <div class="campo">
+            <label for="funcSenha">Senha inicial (mín. 6 caracteres)</label>
+            <input type="password" id="funcSenha" minlength="6" required />
+          </div>
+          <button type="submit" class="btn-primario">Cadastrar</button>
+        </form>
+        <p id="msgFuncionaria" class="mensagem-status"></p>
+
+        <h3 class="subtitulo-equipe">Equipe</h3>
+        <ul id="listaEquipe" class="lista-equipe"></ul>
+      </section>
+    </aside>
+  </main>
+
+  <script>
+    const token = localStorage.getItem("token");
+    const nome = localStorage.getItem("usuarioNome");
+    const perfil = localStorage.getItem("usuarioPerfil");
+
+    if (!token) {
+      window.location.href = "login.html";
+    }
+
+    document.getElementById("boasVindas").textContent =
+      `${nome || "Equipe"} • ${perfil === "ADMIN" ? "Administradora" : "Funcionária"}`;
+
+    document.getElementById("btnSair").addEventListener("click", () => {
+      localStorage.clear();
+      window.location.href = "login.html";
+    });
+
+    let todosAgendamentos = [];
+    const hoje = new Date();
+    let anoAtual = hoje.getFullYear();
+    let mesAtual = hoje.getMonth(); // 0 a 11
+    let diaSelecionado = null; // formato "YYYY-MM-DD" ou null
+
+    function formatarDataChave(ano, mesZeroBased, dia) {
+      const m = String(mesZeroBased + 1).padStart(2, "0");
+      const d = String(dia).padStart(2, "0");
+      return `${ano}-${m}-${d}`;
+    }
+
+    function formatarDataBr(dataIso) {
+      if (!dataIso) return "";
+      const [ano, mes, dia] = dataIso.split("-");
+      return `${dia}/${mes}/${ano}`;
+    }
+
+    function formatarHora(horaStr) {
+      if (!horaStr) return "";
+      return String(horaStr).slice(0, 5);
+    }
+
+    async function authFetch(url, options = {}) {
+      const resp = await fetch(url, {
+        ...options,
+        headers: {
+          ...(options.headers || {}),
+          "Authorization": `Bearer ${token}`
+        }
+      });
+
+      if (resp.status === 401 || (resp.status === 403 && url === "/api/agendamentos")) {
+        localStorage.clear();
+        window.location.href = "login.html";
+      }
+      return resp;
+    }
+
+    function renderizarCalendario() {
+      const tituloMes = document.getElementById("tituloMes");
+      const grade = document.getElementById("gradeCalendario");
+
+      const dataReferencia = new Date(anoAtual, mesAtual, 1);
+      const nomeMes = dataReferencia.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+      tituloMes.textContent = nomeMes.charAt(0).toUpperCase() + nomeMes.slice(1);
+
+      const primeiroDiaSemana = dataReferencia.getDay(); // 0 = Dom
+      const totalDiasMes = new Date(anoAtual, mesAtual + 1, 0).getDate();
+
+      const contagemPorDia = {};
+      todosAgendamentos.forEach((ag) => {
+        if (ag.data) {
+          contagemPorDia[ag.data] = (contagemPorDia[ag.data] || 0) + 1;
+        }
+      });
+
+      grade.innerHTML = "";
+
+      for (let i = 0; i < primeiroDiaSemana; i++) {
+        const vazio = document.createElement("div");
+        vazio.className = "dia-vazio";
+        grade.appendChild(vazio);
+      }
+
+      const chaveHoje = formatarDataChave(hoje.getFullYear(), hoje.getMonth(), hoje.getDate());
+
+      for (let dia = 1; dia <= totalDiasMes; dia++) {
+        const chaveData = formatarDataChave(anoAtual, mesAtual, dia);
+        const qtd = contagemPorDia[chaveData] || 0;
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "dia-btn";
+        if (chaveData === chaveHoje) btn.classList.add("dia-hoje");
+        if (qtd > 0) btn.classList.add("dia-com-agendamento");
+        if (diaSelecionado === chaveData) btn.classList.add("dia-selecionado");
+
+        btn.innerHTML = `
+          <span class="numero-dia">${dia}</span>
+          ${qtd > 0 ? `<span class="badge-qtd">${qtd}</span>` : ""}
+        `;
+
+        btn.addEventListener("click", () => {
+          diaSelecionado = diaSelecionado === chaveData ? null : chaveData;
+          renderizarCalendario();
+          renderizarAgendamentos();
+        });
+
+        grade.appendChild(btn);
+      }
+
+      renderizarAgendamentos();
+    }
+
+    function renderizarAgendamentos() {
+      const listaEl = document.getElementById("listaAgendamentos");
+      const tituloEl = document.getElementById("tituloListaAgendamentos");
+      const infoFiltroEl = document.getElementById("infoFiltro");
+      const btnLimparEl = document.getElementById("btnLimparDia");
+
+      const prefixoMes = `${anoAtual}-${String(mesAtual + 1).padStart(2, "0")}`;
+
+      let filtrados = todosAgendamentos.filter((ag) => ag.data && ag.data.startsWith(prefixoMes));
+
+      if (diaSelecionado) {
+        filtrados = filtrados.filter((ag) => ag.data === diaSelecionado);
+        tituloEl.textContent = `Agendamentos em ${formatarDataBr(diaSelecionado)}`;
+        infoFiltroEl.textContent = `Filtrando pelo dia ${formatarDataBr(diaSelecionado)}`;
+        btnLimparEl.style.display = "inline-block";
+      } else {
+        tituloEl.textContent = "Agendamentos do mês";
+        infoFiltroEl.textContent = "Mostrando todos os agendamentos do mês";
+        btnLimparEl.style.display = "none";
+      }
+
+      filtrados.sort((a, b) => {
+        const cmpData = (a.data || "").localeCompare(b.data || "");
+        if (cmpData !== 0) return cmpData;
+        return (a.hora || "").localeCompare(b.hora || "");
+      });
+
+      if (!filtrados.length) {
+        listaEl.innerHTML = `<p class="vazio-msg">Nenhum agendamento neste período.</p>`;
+        return;
+      }
+
+      listaEl.innerHTML = filtrados.map((ag) => `
+        <article class="item-agendamento">
+          <div class="item-topo">
+            <strong>${ag.nome || "Cliente"}</strong>
+            <span>${formatarDataBr(ag.data)} • ${formatarHora(ag.hora)}</span>
+          </div>
+          <p class="item-servico">${ag.servico || "Serviço"}</p>
+        </article>
+      `).join("");
+    }
+
+    document.getElementById("btnMesAnterior").addEventListener("click", () => {
+      diaSelecionado = null;
+      mesAtual--;
+      if (mesAtual < 0) {
+        mesAtual = 11;
+        anoAtual--;
+      }
+      renderizarCalendario();
+    });
+
+    document.getElementById("btnProximoMes").addEventListener("click", () => {
+      diaSelecionado = null;
+      mesAtual++;
+      if (mesAtual > 11) {
+        mesAtual = 0;
+        anoAtual++;
+      }
+      renderizarCalendario();
+    });
+
+    document.getElementById("btnLimparDia").addEventListener("click", () => {
+      diaSelecionado = null;
+      renderizarCalendario();
+    });
+
+    async function carregarAgendamentos() {
+      const listaEl = document.getElementById("listaAgendamentos");
+      const resp = await authFetch("/api/agendamentos");
+      if (!resp.ok) {
+        listaEl.innerHTML = `<p class="vazio-msg">Erro ao carregar agendamentos.</p>`;
+        return;
+      }
+      todosAgendamentos = await resp.json();
+      renderizarCalendario();
+    }
+
+    async function carregarEquipe() {
+      const lista = document.getElementById("listaEquipe");
+      const resp = await authFetch("/api/usuarios");
+      if (!resp.ok) return;
+      const usuarios = await resp.json();
+      lista.innerHTML = usuarios
+        .map((u) => `<li><strong>${u.nome}</strong> — ${u.email} <em>(${u.perfil})</em></li>`)
+        .join("");
+    }
+
+    if (perfil === "ADMIN") {
+      document.getElementById("secaoAdmin").style.display = "block";
+      carregarEquipe();
+
+      document.getElementById("formFuncionaria").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const msgEl = document.getElementById("msgFuncionaria");
+        msgEl.textContent = "";
+
+        const payload = {
+          nome: document.getElementById("funcNome").value.trim(),
+          email: document.getElementById("funcEmail").value.trim(),
+          senha: document.getElementById("funcSenha").value
+        };
+
+        const resp = await authFetch("/api/usuarios", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+
+        const data = await resp.json();
+        if (!resp.ok) {
+          msgEl.textContent = data.erro || "Erro ao cadastrar funcionária.";
+          return;
+        }
+
+        msgEl.textContent = `${data.nome} cadastrada com sucesso!`;
+        e.target.reset();
+        carregarEquipe();
+      });
+    }
+
+    carregarAgendamentos();
+  </script>
+</body>
+</html>
